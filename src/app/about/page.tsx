@@ -1,3 +1,4 @@
+import { requireFullAccess } from "@/lib/auth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -8,7 +9,12 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
-export default function AboutPage() {
+export default async function AboutPage() {
+  await requireFullAccess();
+  return AboutPageContent();
+}
+
+function AboutPageContent() {
   return (
     <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 py-12">
       <h1 className="text-3xl font-bold tracking-tight text-zinc-900 mb-2">

@@ -14,6 +14,7 @@ import {
   createToken,
 } from "@/lib/db";
 import { sendResetEmail } from "@/lib/email";
+import { isAuthorised } from "@/lib/auth";
 
 export const runtime = "nodejs";
 
@@ -39,7 +40,7 @@ export async function POST(req: Request) {
     );
   }
   const user = getUserByEmail(email);
-  if (!user) {
+  if (!user || !isAuthorised(user)) {
     return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
   }
   if (!/^\d{6}$/.test(otp) || !verifyOtp(user.id, otp)) {

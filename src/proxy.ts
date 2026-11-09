@@ -1,19 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { SESSION_COOKIE_NAME, verifySession } from "@/lib/session";
+import { GUEST_EMAIL, SESSION_COOKIE_NAME, verifySession } from "@/lib/session";
 
 // Next 16 renamed the "middleware" convention to "proxy" (same functionality).
 // Runs on the Edge runtime — only Web Crypto is available here, which is
 // exactly what verifySession() uses. No DB access here; the signed cookie is
 // validated statelessly.
-// Public routes: the onboarding landing, the LPV explainer, auth pages/APIs.
-// Everything else (electorate data, simulations, maps, save-coordinates) is
-// gated behind a valid session.
-const PUBLIC_EXACT = ["/"];
+// The data is confidential: only sign-in and password-recovery pages/APIs are
+// public. Everything else, including the landing and about pages, needs a
+// session. Registration, guest access and online payment are closed; the
+// Node-side guards in lib/auth.ts also check the user is authorised in the DB.
+const PUBLIC_EXACT: string[] = [];
 const PUBLIC_PREFIXES = [
-  "/about",
-  "/access",
   "/login",
-  "/register",
   "/forgot-password",
   "/reset-password",
   "/verify-email",
@@ -33,7 +31,7 @@ export async function proxy(req: NextRequest) {
 
   const cookie = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   const session = await verifySession(cookie);
-  if (session) return NextResponse.next();
+  if (session && session.email !== GUEST_EMAIL) return NextResponse.next();
 
   const url = req.nextUrl.clone();
   url.pathname = "/login";

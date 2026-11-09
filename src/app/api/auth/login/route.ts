@@ -3,6 +3,7 @@ import { LOGIN_PENDING_COOKIE, signValue } from "@/lib/session";
 import { verifyPassword } from "@/lib/password";
 import { getUserByEmail, createOtp } from "@/lib/db";
 import { sendOtpEmail } from "@/lib/email";
+import { isAuthorised } from "@/lib/auth";
 
 export const runtime = "nodejs";
 
@@ -32,6 +33,12 @@ export async function POST(req: Request) {
   const user = getUserByEmail(email);
   if (!user || !verifyPassword(password, user.password_hash)) {
     return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
+  }
+  if (!isAuthorised(user)) {
+    return NextResponse.json(
+      { error: "This account isn't authorised. Contact the administrator." },
+      { status: 403 }
+    );
   }
   if (!user.email_verified) {
     return NextResponse.json(

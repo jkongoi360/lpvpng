@@ -8,7 +8,8 @@ import {
   verifyValue,
 } from "@/lib/session";
 import { googleEnabled, exchangeCode } from "@/lib/oauth";
-import { findOrCreateGoogleUser } from "@/lib/db";
+import { getUserByEmail } from "@/lib/db";
+import { isAuthorised } from "@/lib/auth";
 
 export const runtime = "nodejs";
 
@@ -42,7 +43,9 @@ export async function GET(req: Request) {
   if (!identity) return fail("google_failed");
   if (!identity.emailVerified) return fail("google_unverified");
 
-  const user = findOrCreateGoogleUser(identity.email, identity.sub);
+  // Registration is closed: Google only signs in existing authorised accounts.
+  const user = getUserByEmail(identity.email);
+  if (!user || !isAuthorised(user)) return fail("not_authorised");
 
   // Only allow safe local redirects.
   const dest = next.startsWith("/") && !next.startsWith("//") ? next : "/";

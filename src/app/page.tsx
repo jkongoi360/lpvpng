@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { requireFullAccess } from "@/lib/auth";
 import {
   Card,
   CardContent,
@@ -7,9 +8,8 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 
-// Public onboarding / landing page. Explains SmartVoter PNG and routes new
-// visitors to register or sign in. The actual data (electorates, simulations,
-// maps) lives behind auth — see src/proxy.ts.
+// Landing page for signed-in, authorised users. Everything is behind auth —
+// see src/proxy.ts and requireFullAccess.
 export const metadata = {
   title: "SmartVoter PNG — Limited Preferential Voting 2027",
   description:
@@ -31,7 +31,12 @@ const features = [
   },
 ];
 
-export default function Home() {
+export default async function Home() {
+  await requireFullAccess();
+  return HomeContent();
+}
+
+function HomeContent() {
   return (
     <div>
       {/* Hero */}
@@ -55,16 +60,16 @@ export default function Home() {
           </p>
           <div className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-3">
             <Link
-              href="/register"
+              href="/open"
               className="w-full sm:w-auto rounded-lg bg-png-red px-8 py-3 text-base font-semibold text-white hover:bg-png-red/90 transition-colors"
             >
-              Create a free account
+              Open electorates
             </Link>
             <Link
-              href="/login"
+              href="/regional"
               className="w-full sm:w-auto rounded-lg border border-white/25 px-8 py-3 text-base font-semibold text-white hover:bg-white/10 transition-colors"
             >
-              Sign in
+              Regional seats
             </Link>
           </div>
           <p className="mt-4 text-sm text-zinc-400">
@@ -131,16 +136,16 @@ export default function Home() {
         </h2>
         <div className="mt-6 flex items-center justify-center gap-3">
           <Link
-            href="/register"
+            href="/open"
             className="rounded-lg bg-png-red px-8 py-3 text-base font-semibold text-white hover:bg-png-red/90 transition-colors"
           >
-            Get started
+            Open electorates
           </Link>
           <Link
-            href="/login"
+            href="/regional"
             className="rounded-lg border border-zinc-300 px-8 py-3 text-base font-semibold text-zinc-800 hover:bg-zinc-100 transition-colors"
           >
-            Sign in
+            Regional seats
           </Link>
         </div>
       </section>

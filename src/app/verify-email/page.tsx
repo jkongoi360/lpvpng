@@ -60,7 +60,7 @@ function VerifyInner() {
       {status === "error" && (
         <div className={authErrorClass}>
           {message}{" "}
-          <AuthLink href="/register">Register again</AuthLink> to get a new link.
+          Contact the administrator for a new link.
         </div>
       )}
     </AuthShell>

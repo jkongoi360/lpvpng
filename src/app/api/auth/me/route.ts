@@ -11,9 +11,9 @@ export async function GET() {
   if (!session) {
     return NextResponse.json({ authenticated: false }, { status: 401 });
   }
-  // Guest session — anonymous, view-only, no DB record.
+  // Guest access is closed; old guest cookies don't count.
   if (session.email === GUEST_EMAIL) {
-    return NextResponse.json({ authenticated: true, guest: true, isAdmin: false });
+    return NextResponse.json({ authenticated: false }, { status: 401 });
   }
   const user = getUserByEmail(session.email);
   if (!user) {
