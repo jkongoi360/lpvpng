@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SmartVoter PNG — Limited Preferential Voting 2027",
+  title: "SmartVoter",
   description:
     "Explore Papua New Guinea's Limited Preferential Voting system for the 2027 general elections",
 };
