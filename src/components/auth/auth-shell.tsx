@@ -24,7 +24,7 @@ export function AuthShell({
               <div className="w-3 h-8 bg-[#FCD116] rounded-sm" />
             </div>
             <h1 className="text-3xl font-bold text-white tracking-tight">
-              SmartVoter PNG
+              SmartVoter
             </h1>
             {subtitle && (
               <p className="text-sm text-white/60 mt-2">{subtitle}</p>

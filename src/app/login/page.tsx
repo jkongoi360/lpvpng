@@ -173,7 +173,6 @@ function LoginForm() {
   return (
     <AuthShell
       title="Sign in"
-      subtitle="PNG Limited Preferential Voting · 2027"
       footer={
         <>
           <p>
