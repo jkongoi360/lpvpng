@@ -4,11 +4,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { HeaderAuth } from "./header-auth";
 
-// Auth pages render their own full-screen shell (Mt Giluwe backdrop), so the
-// global header/footer are hidden there.
+// Auth pages render their own full-screen shell, so the global header/footer
+// are hidden there.
 const BARE_ROUTES = [
   "/login",
-  "/register",
   "/forgot-password",
   "/reset-password",
   "/verify-email",

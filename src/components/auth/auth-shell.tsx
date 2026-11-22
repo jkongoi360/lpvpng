@@ -1,7 +1,7 @@
 import Link from "next/link";
 
-// Shared Mt Giluwe glassmorphism shell for all auth pages, matching the
-// original login styling. Children render inside the card, below the brand.
+// Shared shell for all auth pages: a plain dark page with the card centred.
+// Children render inside the card, below the brand.
 export function AuthShell({
   title,
   subtitle,
@@ -14,17 +14,8 @@ export function AuthShell({
   footer?: React.ReactNode;
 }) {
   return (
-    <div className="relative min-h-screen flex items-center justify-center overflow-hidden">
-      <div
-        className="absolute inset-0 bg-cover bg-center"
-        style={{
-          backgroundImage: "url('/mt-giluwe.jpg')",
-          animation: "slowZoom 30s ease-in-out infinite alternate",
-        }}
-      />
-      <div className="absolute inset-0 bg-black/70" />
-
-      <div className="relative z-10 w-full max-w-md mx-4">
+    <div className="min-h-screen flex items-center justify-center bg-zinc-900">
+      <div className="w-full max-w-md mx-4">
         <div className="bg-white/10 backdrop-blur-xl border border-white/20 rounded-2xl p-8 shadow-2xl">
           <div className="text-center mb-8">
             <div className="inline-flex items-center gap-2 mb-4">
@@ -49,13 +40,6 @@ export function AuthShell({
           )}
         </div>
       </div>
-
-      <style>{`
-        @keyframes slowZoom {
-          0% { transform: scale(1); }
-          100% { transform: scale(1.15); }
-        }
-      `}</style>
     </div>
   );
 }
