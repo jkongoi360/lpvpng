@@ -64,6 +64,16 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
                 >
                   How LPV Works
                 </Link>
+                {/* Program content is rendered on the server only (behind
+                    sign-in), so none of it is in this public client bundle. */}
+                <Link
+                  href="/programs"
+                  className={`transition-colors hover:text-png-gold ${
+                    pathname.startsWith("/programs") ? "text-png-gold" : "text-zinc-300"
+                  }`}
+                >
+                  Impact Programs &amp; Projects
+                </Link>
               </nav>
               <HeaderAuth />
             </div>
