@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/accordion";
 import { generateBallots, runLPVCount, CANDIDATE_COLORS } from "@/lib/lpv-algorithm";
 import { randomSplitTotal, randomPercentSplit } from "@/lib/random-fill";
+import { HOME_SHARE_MAX, HOME_SHARE_MIN, makeTribalFill, type TribalData } from "@/lib/tribal-fill";
 import type {
   Electorate,
   ElectorateLLGData,
@@ -34,6 +35,7 @@ interface Props {
   electorate: Electorate;
   llgData: ElectorateLLGData;
   candidateCount: number;
+  tribalGroups: TribalData | null;
 }
 
 // Per-ward: 1st, 2nd, 3rd preference vote counts per candidate
@@ -45,7 +47,7 @@ interface WardVotes {
   invalid: Record<number, number>; // candidateId -> invalid votes
 }
 
-export function WardSimulationPage({ electorate, llgData, candidateCount }: Props) {
+export function WardSimulationPage({ electorate, llgData, candidateCount, tribalGroups }: Props) {
   const [result, setResult] = useState<SimulationResult | null>(null);
   const [visibleRounds, setVisibleRounds] = useState(0);
   const [openRounds, setOpenRounds] = useState<string[]>([]);
@@ -61,6 +63,10 @@ export function WardSimulationPage({ electorate, llgData, candidateCount }: Prop
   );
 
   const [names, setNames] = useState(candidateNames);
+  // candidateId -> home tribal group id ("" = not set)
+  const [homeGroup, setHomeGroup] = useState<Record<number, string>>({});
+  const tribalActive =
+    !!tribalGroups && candidateNames.some((c) => !!homeGroup[c.id]);
 
   const allWards = useMemo(
     () => llgData.llgs.flatMap((llg) => llg.wards.map((w) => ({ ...w, llgName: llg.name }))),
@@ -165,6 +171,10 @@ export function WardSimulationPage({ electorate, llgData, candidateCount }: Prop
   );
 
   function randomFillAllWards() {
+    const tribal =
+      tribalGroups && tribalActive
+        ? makeTribalFill(tribalGroups, homeGroup, candidateNames.map((c) => c.id))
+        : null;
     setWardVotes(
       allWards.map((ward) => {
         const rv = ward.registeredVoters;
@@ -196,6 +206,12 @@ export function WardSimulationPage({ electorate, llgData, candidateCount }: Prop
             third: Object.fromEntries(candidateNames.map((c) => [c.id, 0])),
             invalid: invalidPerCandidate,
           };
+        }
+
+        if (tribal) {
+          const first = tribal.first(ward.id, validVoters);
+          const { second, third } = tribal.prefs(ward.id, first);
+          return { wardId: ward.id, first, second, third, invalid: invalidPerCandidate };
         }
 
         const firstVotes = randomSplitTotal(validVoters, n);
@@ -361,7 +377,8 @@ export function WardSimulationPage({ electorate, llgData, candidateCount }: Prop
             <CardContent>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {names.map((c) => (
-                  <div key={c.id} className="flex items-center gap-2">
+                  <div key={c.id} className="space-y-1">
+                  <div className="flex items-center gap-2">
                     <div
                       className="w-3 h-3 rounded-full shrink-0"
                       style={{ backgroundColor: CANDIDATE_COLORS[(c.id - 1) % CANDIDATE_COLORS.length] }}
@@ -374,8 +391,43 @@ export function WardSimulationPage({ electorate, llgData, candidateCount }: Prop
                       className="text-sm"
                     />
                   </div>
+                  {tribalGroups && (
+                    <select
+                      aria-label={`Home tribal group for ${c.name}`}
+                      value={homeGroup[c.id] ?? ""}
+                      onChange={(e) =>
+                        setHomeGroup((prev) => ({ ...prev, [c.id]: e.target.value }))
+                      }
+                      className="ml-5 w-[calc(100%-1.25rem)] h-8 rounded-md border border-zinc-200 bg-white px-2 text-sm text-zinc-800"
+                    >
+                      <option value="">Home group: not set</option>
+                      {tribalGroups.groups.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name} ({g.wardIds.length} wards)
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  </div>
                 ))}
               </div>
+              {tribalGroups && (
+                <p className="mt-4 text-xs text-zinc-500">
+                  {tribalActive ? (
+                    <>
+                      Random Fill uses home groups: in each ward of a group, that group&apos;s
+                      candidates take {Math.round(HOME_SHARE_MIN * 100)}&ndash;{Math.round(HOME_SHARE_MAX * 100)}%
+                      of the valid votes (always over {Math.round(HOME_SHARE_MIN * 100)}%). The rest, and the
+                      2nd and 3rd preferences, go mostly to candidates from nearby groups.
+                    </>
+                  ) : (
+                    <>
+                      Set a home tribal group (from SmartVoter) for candidates to make Random Fill
+                      favour each candidate in their own area and nearby groups.
+                    </>
+                  )}
+                </p>
+              )}
             </CardContent>
           </Card>
 
