@@ -3,13 +3,14 @@ import {
   getElectorateBySlug,
   getProvinceById,
   getLLGsForElectorate,
-  getAllSeats,
 } from "@/lib/data-loader";
 import { ElectorateDetail } from "@/components/electorate/electorate-detail";
+import { SavedSessionsList } from "@/components/electorate/saved-sessions-list";
+import { getAccess } from "@/lib/auth";
+import { listRuns } from "@/lib/sim-store";
 
-export function generateStaticParams() {
-  return getAllSeats().map((seat) => ({ slug: seat.slug }));
-}
+// Saved sessions are per user, so render on each request.
+export const dynamic = "force-dynamic";
 
 export default async function ElectoratePage({
   params,
@@ -25,12 +26,17 @@ export default async function ElectoratePage({
 
   const province = getProvinceById(electorate.provinceId);
   const llgData = await getLLGsForElectorate(slug);
+  const { tier, user } = await getAccess();
+  const runs = tier === "full" && user ? listRuns(user.id, slug) : [];
 
   return (
-    <ElectorateDetail
-      electorate={electorate}
-      province={province ?? null}
-      llgData={llgData ?? null}
-    />
+    <>
+      <ElectorateDetail
+        electorate={electorate}
+        province={province ?? null}
+        llgData={llgData ?? null}
+      />
+      {electorate.seatType === "open" && <SavedSessionsList slug={slug} runs={runs} />}
+    </>
   );
 }

@@ -37,7 +37,7 @@ export function ElectorateDetail({ electorate, province, llgData }: Props) {
   const totalWards = llgData?.llgs.reduce((sum, llg) => sum + llg.wards.length, 0) ?? 0;
 
   return (
-    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-12">
+    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-12 pb-8">
       <div className="mb-2 text-sm text-zinc-500">
         <Link href={electorate.seatType === "regional" ? "/regional" : "/open"} className="hover:text-zinc-900">
           {electorate.seatType === "regional" ? "Regional Seats" : "Open Seats"}

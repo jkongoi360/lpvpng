@@ -9,18 +9,47 @@ import { GUEST_EMAIL, SESSION_COOKIE_NAME, verifySession } from "@/lib/session";
 // public. Everything else, including the landing and about pages, needs a
 // session. Registration, guest access and online payment are closed; the
 // Node-side guards in lib/auth.ts also check the user is authorised in the DB.
+//
+// Direct sign-in is CLOSED for everyone: password, email code, Google,
+// password reset and email verification are refused here, before any route
+// code runs, whether or not the caller has a session. The only way in is the
+// one-click link from SmartVoter (/api/auth/sso, admin account only).
 const PUBLIC_EXACT: string[] = [];
 const PUBLIC_PREFIXES = [
   "/login",
+  "/api/auth/sso",
+  "/api/auth/logout",
+  "/api/auth/me",
+  "/api/auth/config",
+  "/api/stripe/webhook",
+];
+const CLOSED_PREFIXES = [
+  "/api/auth/login",
+  "/api/auth/verify-otp",
+  "/api/auth/google",
+  "/api/auth/forgot-password",
+  "/api/auth/reset-password",
+  "/api/auth/verify-email",
+  "/api/auth/guest",
   "/forgot-password",
   "/reset-password",
   "/verify-email",
-  "/api/auth",
-  "/api/stripe/webhook",
+  "/register",
 ];
 
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
+  const under = (p: string) => pathname === p || pathname.startsWith(p + "/");
+
+  if (CLOSED_PREFIXES.some(under)) {
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: "Sign-in is closed." }, { status: 403 });
+    }
+    const url = req.nextUrl.clone();
+    url.pathname = "/login";
+    url.search = "";
+    return NextResponse.redirect(url);
+  }
 
   if (
     PUBLIC_EXACT.includes(pathname) ||
