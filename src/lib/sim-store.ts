@@ -34,21 +34,25 @@ function db() {
   return d;
 }
 
-export type SetupCandidate = { name: string; homeGroup: string };
+export type SetupCandidate = { name: string; homeGroup: string; popularity?: number };
+// wardId -> popularity per candidate position (null = use the candidate's default)
+export type WardPopularity = Record<string, (number | null)[]>;
+export type Setup = { candidates: SetupCandidate[]; wardPopularity: WardPopularity };
 
-export function getSetup(userId: number, slug: string): SetupCandidate[] | null {
+export function getSetup(userId: number, slug: string): Setup | null {
   const row = db()
     .prepare("SELECT data FROM sim_setups WHERE user_id = ? AND electorate_slug = ?")
     .get(userId, slug) as { data: string } | undefined;
   if (!row) return null;
   try {
-    return (JSON.parse(row.data) as { candidates: SetupCandidate[] }).candidates;
+    const d = JSON.parse(row.data) as Partial<Setup>;
+    return { candidates: d.candidates ?? [], wardPopularity: d.wardPopularity ?? {} };
   } catch {
     return null;
   }
 }
 
-export function saveSetup(userId: number, slug: string, candidates: SetupCandidate[]): void {
+export function saveSetup(userId: number, slug: string, setup: Setup): void {
   db()
     .prepare(
       `INSERT INTO sim_setups (user_id, electorate_slug, data, updated_at)
@@ -56,7 +60,7 @@ export function saveSetup(userId: number, slug: string, candidates: SetupCandida
        ON CONFLICT (user_id, electorate_slug)
        DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`
     )
-    .run(userId, slug, JSON.stringify({ candidates }));
+    .run(userId, slug, JSON.stringify(setup));
 }
 
 export type RunSummary = {

@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/accordion";
 import { generateBallots, runLPVCount, CANDIDATE_COLORS } from "@/lib/lpv-algorithm";
 import { randomSplitTotal, randomPercentSplit } from "@/lib/random-fill";
-import { HOME_SHARE_MAX, HOME_SHARE_MIN, makeTribalFill, type TribalData } from "@/lib/tribal-fill";
+import { DEFAULT_POPULARITY, HOME_SHARE_MAX, HOME_SHARE_MIN, makeTribalFill, weightedSplit, type TribalData } from "@/lib/tribal-fill";
 import type {
   Electorate,
   ElectorateLLGData,
@@ -78,6 +78,14 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
   const [names, setNames] = useState(candidateNames);
   // candidateId -> home tribal group id ("" = not set)
   const [homeGroup, setHomeGroup] = useState<Record<number, string>>({});
+  // Popularity 0-100%: a default per candidate, overridden per ward.
+  const [defaultPop, setDefaultPop] = useState<Record<number, number>>({});
+  const [wardPop, setWardPop] = useState<Record<string, Record<number, number>>>({});
+  const popOf = useCallback(
+    (wardId: string, id: number) => wardPop[wardId]?.[id] ?? defaultPop[id] ?? DEFAULT_POPULARITY,
+    [wardPop, defaultPop]
+  );
+  const clampPct = (v: string) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
   const tribalActive =
     !!tribalGroups && candidateNames.some((c) => !!homeGroup[c.id]);
 
@@ -89,28 +97,48 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
   const [savedRuns, setSavedRuns] = useState<RunSummary[] | null>(null);
   const [openedRun, setOpenedRun] = useState<RunSummary | null>(null);
   const setupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latest = useRef({ names, homeGroup, defaultPop, wardPop });
+  latest.current = { names, homeGroup, defaultPop, wardPop };
 
   const persistSetup = useCallback(
-    (nextNames: { id: number; name: string }[], nextGroups: Record<number, string>) => {
+    () => {
       if (setupTimer.current) clearTimeout(setupTimer.current);
       setSetupStatus("saving");
       setupTimer.current = setTimeout(async () => {
+        const { names: nextNames, homeGroup: nextGroups, defaultPop: dPop, wardPop: wPop } = latest.current;
         // Keep entries beyond this candidate count (e.g. saved with 8, opened with 5).
-        let existing: { name: string; homeGroup: string }[] = [];
+        let existing: { name: string; homeGroup: string; popularity?: number }[] = [];
+        let existingWard: Record<string, (number | null)[]> = {};
         try {
           const r = await fetch(`/api/sim/setup?electorate=${encodeURIComponent(electorate.slug)}`, { cache: "no-store" });
-          if (r.ok) existing = (await r.json()).candidates ?? [];
+          if (r.ok) {
+            const j = await r.json();
+            existing = j.candidates ?? [];
+            existingWard = j.wardPopularity ?? {};
+          }
         } catch {}
         const merged = Array.from({ length: Math.max(existing.length, nextNames.length) }, (_, i) =>
           i < nextNames.length
-            ? { name: nextNames[i].name, homeGroup: nextGroups[nextNames[i].id] ?? "" }
+            ? {
+                name: nextNames[i].name,
+                homeGroup: nextGroups[nextNames[i].id] ?? "",
+                popularity: dPop[nextNames[i].id] ?? DEFAULT_POPULARITY,
+              }
             : existing[i]
         );
+        const wardPopularity: Record<string, (number | null)[]> = {};
+        for (const w of allWards) {
+          const old = existingWard[w.id] ?? [];
+          const arr = Array.from({ length: Math.max(old.length, nextNames.length) }, (_, i) =>
+            i < nextNames.length ? (wPop[w.id]?.[nextNames[i].id] ?? null) : (old[i] ?? null)
+          );
+          if (arr.some((v) => v !== null)) wardPopularity[w.id] = arr;
+        }
         try {
           const r = await fetch("/api/sim/setup", {
             method: "PUT",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ electorate: electorate.slug, candidates: merged }),
+            body: JSON.stringify({ electorate: electorate.slug, candidates: merged, wardPopularity }),
           });
           setSetupStatus(r.ok ? "saved" : "error");
         } catch {
@@ -118,6 +146,7 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
         }
       }, 700);
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [electorate.slug]
   );
 
@@ -160,12 +189,15 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
         if (!r.ok) throw new Error();
         const { run } = await r.json();
         const d = run.data as {
-          candidates: { id: number; name: string; homeGroup?: string }[];
+          candidates: { id: number; name: string; homeGroup?: string; popularity?: number }[];
+          wardPopularity?: Record<string, Record<number, number>>;
           wardVotes: WardVotes[];
           result: SimulationResult;
         };
         setNames(d.candidates.map((c) => ({ id: c.id, name: c.name })));
         setHomeGroup(Object.fromEntries(d.candidates.map((c) => [c.id, c.homeGroup ?? ""])));
+        setDefaultPop(Object.fromEntries(d.candidates.map((c) => [c.id, c.popularity ?? DEFAULT_POPULARITY])));
+        setWardPop(d.wardPopularity ?? {});
         setWardVotes(d.wardVotes);
         setErrors([]);
         setResult(d.result);
@@ -191,8 +223,25 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
       try {
         const r = await fetch(`/api/sim/setup?electorate=${encodeURIComponent(electorate.slug)}`, { cache: "no-store" });
         if (!r.ok) return;
-        const saved: { name: string; homeGroup: string }[] = (await r.json()).candidates ?? [];
+        const j = await r.json();
+        const saved: { name: string; homeGroup: string; popularity?: number }[] = j.candidates ?? [];
+        const savedWard: Record<string, (number | null)[]> = j.wardPopularity ?? {};
         if (!saved.length) return;
+        setDefaultPop(
+          Object.fromEntries(candidateNames.map((c, i) => [c.id, saved[i]?.popularity ?? DEFAULT_POPULARITY]))
+        );
+        setWardPop(
+          Object.fromEntries(
+            Object.entries(savedWard).map(([wardId, arr]) => [
+              wardId,
+              Object.fromEntries(
+                candidateNames
+                  .map((c, i) => [c.id, arr[i]] as const)
+                  .filter((e): e is readonly [number, number] => typeof e[1] === "number")
+              ),
+            ])
+          )
+        );
         setNames((prev) => prev.map((n, i) => (saved[i]?.name ? { ...n, name: saved[i].name } : n)));
         setHomeGroup(
           Object.fromEntries(candidateNames.map((c, i) => [c.id, saved[i]?.homeGroup ?? ""]))
@@ -217,7 +266,13 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           electorate: electorate.slug,
-          candidates: names.map((n) => ({ id: n.id, name: n.name, homeGroup: homeGroup[n.id] ?? "" })),
+          candidates: names.map((n) => ({
+            id: n.id,
+            name: n.name,
+            homeGroup: homeGroup[n.id] ?? "",
+            popularity: defaultPop[n.id] ?? DEFAULT_POPULARITY,
+          })),
+          wardPopularity: wardPop,
           wardVotes,
           result: simResult,
         }),
@@ -315,7 +370,7 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
   function randomFillAllWards() {
     const tribal =
       tribalGroups && tribalActive
-        ? makeTribalFill(tribalGroups, homeGroup, candidateNames.map((c) => c.id))
+        ? makeTribalFill(tribalGroups, homeGroup, candidateNames.map((c) => c.id), popOf)
         : null;
     setWardVotes(
       allWards.map((ward) => {
@@ -356,7 +411,11 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
           return { wardId: ward.id, first, second, third, invalid: invalidPerCandidate };
         }
 
-        const firstVotes = randomSplitTotal(validVoters, n);
+        const pop = (id: number) => popOf(ward.id, id) / 100;
+        const firstVotes = weightedSplit(
+          validVoters,
+          candidateNames.map((c) => (Math.random() * Math.random() + 0.05) * pop(c.id))
+        );
         const secondVotes: Record<number, number> = {};
         const thirdVotes: Record<number, number> = {};
         for (const c of candidateNames) {
@@ -366,8 +425,8 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
         for (let ci = 0; ci < n; ci++) {
           const cId = candidateNames[ci].id;
           const otherIds = candidateNames.filter((o) => o.id !== cId).map((o) => o.id);
-          const secondSplit = randomSplitTotal(firstVotes[ci], otherIds.length);
-          const thirdSplit = randomSplitTotal(firstVotes[ci], otherIds.length);
+          const secondSplit = weightedSplit(firstVotes[ci], otherIds.map((o) => (Math.random() + 0.1) * pop(o)));
+          const thirdSplit = weightedSplit(firstVotes[ci], otherIds.map((o) => (Math.random() + 0.1) * pop(o)));
           otherIds.forEach((oId, i) => {
             secondVotes[oId] += secondSplit[i];
             thirdVotes[oId] += thirdSplit[i];
@@ -565,7 +624,7 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
                       onChange={(e) => {
                         const next = names.map((n) => (n.id === c.id ? { ...n, name: e.target.value } : n));
                         setNames(next);
-                        persistSetup(next, homeGroup);
+                        persistSetup();
                       }}
                       className="text-sm"
                     />
@@ -577,7 +636,7 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
                       onChange={(e) => {
                         const next = { ...homeGroup, [c.id]: e.target.value };
                         setHomeGroup(next);
-                        persistSetup(names, next);
+                        persistSetup();
                       }}
                       className="ml-5 w-[calc(100%-1.25rem)] h-8 rounded-md border border-zinc-200 bg-white px-2 text-sm text-zinc-800"
                     >
@@ -589,6 +648,32 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
                       ))}
                     </select>
                   )}
+                  <label className="ml-5 flex items-center gap-2 text-xs text-zinc-600">
+                    Popularity, all wards
+                    <Input
+                      type="number"
+                      min={0}
+                      max={100}
+                      aria-label={`Popularity in all wards for ${c.name}`}
+                      className="h-8 w-20 text-sm"
+                      value={defaultPop[c.id] ?? DEFAULT_POPULARITY}
+                      onChange={(e) => {
+                        const v = clampPct(e.target.value);
+                        setDefaultPop((prev) => ({ ...prev, [c.id]: v }));
+                        // Setting "all wards" replaces this candidate's per-ward values.
+                        setWardPop((prev) =>
+                          Object.fromEntries(
+                            Object.entries(prev).map(([w, m]) => {
+                              const { [c.id]: _drop, ...rest } = m;
+                              return [w, rest];
+                            })
+                          )
+                        );
+                        persistSetup();
+                      }}
+                    />
+                    %
+                  </label>
                   </div>
                 ))}
               </div>
@@ -608,7 +693,8 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
                       Random Fill uses home groups: in each ward of a group, that group&apos;s
                       candidates take {Math.round(HOME_SHARE_MIN * 100)}&ndash;{Math.round(HOME_SHARE_MAX * 100)}%
                       of the valid votes (always over {Math.round(HOME_SHARE_MIN * 100)}%). The rest, and the
-                      2nd and 3rd preferences, go mostly to candidates from nearby groups.
+                      2nd and 3rd preferences, go mostly to candidates from nearby groups, scaled by
+                      each candidate&apos;s popularity in that ward.
                     </>
                   ) : (
                     <>
@@ -768,6 +854,7 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
                                         <TableHead className="text-right w-24">2nd Pref</TableHead>
                                         <TableHead className="text-right w-24">3rd Pref</TableHead>
                                         <TableHead className="text-right w-24 text-red-700">Invalid</TableHead>
+                                        <TableHead className="text-right w-28 text-indigo-700" title="Share of the remainder and of 2nd/3rd preferences in Random Fill">Popularity %</TableHead>
                                       </TableRow>
                                     </TableHeader>
                                     <TableBody>
@@ -822,6 +909,21 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
                                               placeholder="0"
                                             />
                                           </TableCell>
+                                          <TableCell className="text-right">
+                                            <Input
+                                              type="number"
+                                              min={0}
+                                              max={100}
+                                              aria-label={`Popularity of ${c.name} in ${ward.name}`}
+                                              className={`w-20 text-sm ml-auto border-indigo-200 text-indigo-700 ${wardPop[ward.id]?.[c.id] !== undefined ? "font-semibold" : ""}`}
+                                              value={popOf(ward.id, c.id)}
+                                              onChange={(e) => {
+                                                const v = clampPct(e.target.value);
+                                                setWardPop((prev) => ({ ...prev, [ward.id]: { ...(prev[ward.id] ?? {}), [c.id]: v } }));
+                                                persistSetup();
+                                              }}
+                                            />
+                                          </TableCell>
                                         </TableRow>
                                       ))}
                                       <TableRow className="border-t font-semibold text-xs">
@@ -838,6 +940,7 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
                                         <TableCell className="text-right font-mono text-red-700">
                                           {wardInvTotal > 0 ? wardInvTotal.toLocaleString() : 0}
                                         </TableCell>
+                                        <TableCell />
                                       </TableRow>
                                       <TableRow className="text-xs bg-zinc-50">
                                         <TableCell className="font-medium text-zinc-600">1st + Invalid</TableCell>
@@ -845,6 +948,7 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
                                           {wFirst.toLocaleString()} + {wardInvTotal.toLocaleString()} = {firstPlusInv.toLocaleString()} / {rv.toLocaleString()}
                                           {firstMatch && " \u2713"}
                                         </TableCell>
+                                        <TableCell />
                                         <TableCell />
                                       </TableRow>
                                     </TableBody>

@@ -5,6 +5,10 @@
 // them. The rest goes to the other candidates, weighted towards those whose
 // home group is near this ward's group. 2nd and 3rd preferences lean the same
 // way: towards candidates from groups near the voter's own candidate.
+//
+// Popularity (0-100% per candidate per ward) scales each candidate's share of
+// the remainder and of 2nd/3rd preferences: 0% gets none of it, 100% the
+// most. The home group's own 60%+ share is not affected.
 
 export type TribalGroup = { id: string; name: string; color: string; wardIds: string[] };
 export type TribalData = {
@@ -33,11 +37,18 @@ export function weightedSplit(total: number, weights: number[]): number[] {
   return out;
 }
 
+export const DEFAULT_POPULARITY = 50;
+
+export type PopularityOf = (wardId: string, candidateId: number) => number;
+
 export function makeTribalFill(
   tribal: TribalData,
   homeGroup: Record<number, string>,
-  candidateIds: number[]
+  candidateIds: number[],
+  popularity: PopularityOf = () => DEFAULT_POPULARITY
 ) {
+  const pop = (wardId: string, id: number) =>
+    Math.max(0, Math.min(100, popularity(wardId, id))) / 100;
   const groupOfWard = new Map<string, string>();
   for (const g of tribal.groups) for (const id of g.wardIds) groupOfWard.set(id, g.id);
 
@@ -66,10 +77,10 @@ export function makeTribalFill(
       const overSixty = Math.min(valid, Math.floor(valid * HOME_SHARE_MIN) + 1);
       const homeTotal = Math.min(valid, Math.max(overSixty, Math.round(valid * share)));
       put(home, weightedSplit(homeTotal, home.map(() => 0.5 + Math.random())));
-      put(others, weightedSplit(valid - homeTotal, others.map((id) => nearness(dist(g, homeGroup[id])))));
+      put(others, weightedSplit(valid - homeTotal, others.map((id) => nearness(dist(g, homeGroup[id])) * pop(wardId, id))));
     } else {
       const ids = home.length ? home : candidateIds;
-      put(ids, weightedSplit(valid, ids.map((id) => nearness(dist(g, homeGroup[id])))));
+      put(ids, weightedSplit(valid, ids.map((id) => nearness(dist(g, homeGroup[id])) * pop(wardId, id))));
     }
     return out;
   }
@@ -84,8 +95,8 @@ export function makeTribalFill(
       const others = candidateIds.filter((o) => o !== c);
       if (!others.length) continue;
       const from = homeGroup[c] || g;
-      const w2 = others.map((o) => nearness(dist(from, homeGroup[o])));
-      const w3 = others.map((o) => nearness(dist(from, homeGroup[o])));
+      const w2 = others.map((o) => nearness(dist(from, homeGroup[o])) * pop(wardId, o));
+      const w3 = others.map((o) => nearness(dist(from, homeGroup[o])) * pop(wardId, o));
       weightedSplit(firstVotes[c] ?? 0, w2).forEach((v, i) => (second[others[i]] += v));
       weightedSplit(firstVotes[c] ?? 0, w3).forEach((v, i) => (third[others[i]] += v));
     }
