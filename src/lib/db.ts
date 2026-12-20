@@ -41,7 +41,7 @@ function resolveDbPath(): string {
 // Singleton across hot-reloads in dev (module cache) and per-process in prod.
 let _db: Database.Database | null = null;
 
-function getDb(): Database.Database {
+export function getDb(): Database.Database {
   if (_db) return _db;
   const db = new Database(resolveDbPath());
   db.pragma("journal_mode = WAL");

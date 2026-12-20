@@ -12,10 +12,12 @@ export default async function SimulateWardsPage({
   searchParams,
 }: {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ candidates?: string }>;
+  searchParams: Promise<{ candidates?: string; run?: string }>;
 }) {
   const { slug } = await params;
-  const { candidates } = await searchParams;
+  const { candidates, run } = await searchParams;
+  const runId = Number(run);
+  const initialRunId = Number.isInteger(runId) && runId > 0 ? runId : null;
   const electorate = getElectorateBySlug(slug);
 
   if (!electorate) {
@@ -35,6 +37,8 @@ export default async function SimulateWardsPage({
 
   return (
     <WardSimulationPage
+      key={`${candidateCount}-${initialRunId ?? ""}`}
+      initialRunId={initialRunId}
       electorate={electorate}
       llgData={llgData}
       candidateCount={candidateCount}

@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, useEffect, useRef } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -36,7 +37,18 @@ interface Props {
   llgData: ElectorateLLGData;
   candidateCount: number;
   tribalGroups: TribalData | null;
+  initialRunId: number | null;
 }
+
+type RunSummary = {
+  id: number;
+  candidateCount: number;
+  winnerName: string;
+  winnerVotes: number;
+  winnerPct: number;
+  rounds: number;
+  createdAt: string;
+};
 
 // Per-ward: 1st, 2nd, 3rd preference vote counts per candidate
 interface WardVotes {
@@ -47,7 +59,8 @@ interface WardVotes {
   invalid: Record<number, number>; // candidateId -> invalid votes
 }
 
-export function WardSimulationPage({ electorate, llgData, candidateCount, tribalGroups }: Props) {
+export function WardSimulationPage({ electorate, llgData, candidateCount, tribalGroups, initialRunId }: Props) {
+  const router = useRouter();
   const [result, setResult] = useState<SimulationResult | null>(null);
   const [visibleRounds, setVisibleRounds] = useState(0);
   const [openRounds, setOpenRounds] = useState<string[]>([]);
@@ -68,6 +81,53 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
   const tribalActive =
     !!tribalGroups && candidateNames.some((c) => !!homeGroup[c.id]);
 
+  // ── Saving ────────────────────────────────────────────────────────────
+  // Candidate names and home groups are saved per electorate as they change;
+  // every completed count is saved as a session that can be reopened.
+  const [setupStatus, setSetupStatus] = useState<"" | "saving" | "saved" | "error">("");
+  const [runStatus, setRunStatus] = useState<string>("");
+  const [savedRuns, setSavedRuns] = useState<RunSummary[] | null>(null);
+  const [openedRun, setOpenedRun] = useState<RunSummary | null>(null);
+  const setupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const persistSetup = useCallback(
+    (nextNames: { id: number; name: string }[], nextGroups: Record<number, string>) => {
+      if (setupTimer.current) clearTimeout(setupTimer.current);
+      setSetupStatus("saving");
+      setupTimer.current = setTimeout(async () => {
+        // Keep entries beyond this candidate count (e.g. saved with 8, opened with 5).
+        let existing: { name: string; homeGroup: string }[] = [];
+        try {
+          const r = await fetch(`/api/sim/setup?electorate=${encodeURIComponent(electorate.slug)}`, { cache: "no-store" });
+          if (r.ok) existing = (await r.json()).candidates ?? [];
+        } catch {}
+        const merged = Array.from({ length: Math.max(existing.length, nextNames.length) }, (_, i) =>
+          i < nextNames.length
+            ? { name: nextNames[i].name, homeGroup: nextGroups[nextNames[i].id] ?? "" }
+            : existing[i]
+        );
+        try {
+          const r = await fetch("/api/sim/setup", {
+            method: "PUT",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ electorate: electorate.slug, candidates: merged }),
+          });
+          setSetupStatus(r.ok ? "saved" : "error");
+        } catch {
+          setSetupStatus("error");
+        }
+      }, 700);
+    },
+    [electorate.slug]
+  );
+
+  const loadRuns = useCallback(async () => {
+    try {
+      const r = await fetch(`/api/sim/runs?electorate=${encodeURIComponent(electorate.slug)}`, { cache: "no-store" });
+      if (r.ok) setSavedRuns((await r.json()).runs);
+    } catch {}
+  }, [electorate.slug]);
+
   const allWards = useMemo(
     () => llgData.llgs.flatMap((llg) => llg.wards.map((w) => ({ ...w, llgName: llg.name }))),
     [llgData]
@@ -87,6 +147,88 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
       invalid: emptyVotes(),
     }))
   );
+
+  const openRun = useCallback(
+    async (id: number, count: number) => {
+      if (count !== candidateCount) {
+        router.push(`/electorate/${electorate.slug}/simulate-wards?candidates=${count}&run=${id}`);
+        return;
+      }
+      setRunStatus("Opening saved session…");
+      try {
+        const r = await fetch(`/api/sim/runs/${id}`, { cache: "no-store" });
+        if (!r.ok) throw new Error();
+        const { run } = await r.json();
+        const d = run.data as {
+          candidates: { id: number; name: string; homeGroup?: string }[];
+          wardVotes: WardVotes[];
+          result: SimulationResult;
+        };
+        setNames(d.candidates.map((c) => ({ id: c.id, name: c.name })));
+        setHomeGroup(Object.fromEntries(d.candidates.map((c) => [c.id, c.homeGroup ?? ""])));
+        setWardVotes(d.wardVotes);
+        setErrors([]);
+        setResult(d.result);
+        setVisibleRounds(d.result.rounds.length);
+        setOpenRounds(d.result.rounds.map((_, i) => `round-${i + 1}`));
+        setOpenedRun(run);
+        setRunStatus("");
+        window.scrollTo({ top: 0 });
+      } catch {
+        setRunStatus("Could not open that session.");
+      }
+    },
+    [candidateCount, electorate.slug, router]
+  );
+
+  useEffect(() => {
+    loadRuns();
+    if (initialRunId) {
+      openRun(initialRunId, candidateCount);
+      return;
+    }
+    (async () => {
+      try {
+        const r = await fetch(`/api/sim/setup?electorate=${encodeURIComponent(electorate.slug)}`, { cache: "no-store" });
+        if (!r.ok) return;
+        const saved: { name: string; homeGroup: string }[] = (await r.json()).candidates ?? [];
+        if (!saved.length) return;
+        setNames((prev) => prev.map((n, i) => (saved[i]?.name ? { ...n, name: saved[i].name } : n)));
+        setHomeGroup(
+          Object.fromEntries(candidateNames.map((c, i) => [c.id, saved[i]?.homeGroup ?? ""]))
+        );
+        setSetupStatus("saved");
+      } catch {}
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function deleteSavedRun(run: RunSummary) {
+    if (!confirm(`Delete the saved session won by ${run.winnerName}?`)) return;
+    const r = await fetch(`/api/sim/runs/${run.id}`, { method: "DELETE" });
+    if (r.ok) setSavedRuns((prev) => prev?.filter((x) => x.id !== run.id) ?? null);
+  }
+
+  async function saveRunToServer(simResult: SimulationResult) {
+    setRunStatus("Saving this session…");
+    try {
+      const r = await fetch("/api/sim/runs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          electorate: electorate.slug,
+          candidates: names.map((n) => ({ id: n.id, name: n.name, homeGroup: homeGroup[n.id] ?? "" })),
+          wardVotes,
+          result: simResult,
+        }),
+      });
+      if (!r.ok) throw new Error();
+      setRunStatus("Session saved. Reopen it any time from Saved sessions.");
+      loadRuns();
+    } catch {
+      setRunStatus("This session could not be saved.");
+    }
+  }
 
   const getWardInvalidTotal = useCallback(
     (wardId: string) => {
@@ -308,6 +450,8 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
     const ballots = generateBallots(inputs);
     const simResult = runLPVCount(candidates, ballots);
     setResult(simResult);
+    setOpenedRun(null);
+    saveRunToServer(simResult);
     setVisibleRounds(1);
     setOpenRounds(["round-1"]);
   }
@@ -366,6 +510,39 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
 
       {!result && (
         <div className="space-y-6">
+          {/* Saved sessions */}
+          {savedRuns && savedRuns.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Saved sessions</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="divide-y divide-zinc-100">
+                  {savedRuns.map((r) => (
+                    <div key={r.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
+                      <span className="text-zinc-500 font-mono text-xs w-36">
+                        {new Date(r.createdAt.replace(" ", "T") + "Z").toLocaleString()}
+                      </span>
+                      <span className="font-medium text-zinc-900">{r.winnerName}</span>
+                      <span className="text-zinc-600">
+                        {r.winnerVotes.toLocaleString()} votes &middot; {r.winnerPct.toFixed(1)}% &middot; round {r.rounds} &middot; {r.candidateCount} candidates
+                      </span>
+                      <span className="ml-auto flex gap-2">
+                        <Button variant="outline" size="sm" onClick={() => openRun(r.id, r.candidateCount)}>
+                          Open
+                        </Button>
+                        <Button variant="outline" size="sm" onClick={() => deleteSavedRun(r)}>
+                          Delete
+                        </Button>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {runStatus && <p className="mt-2 text-xs text-zinc-500">{runStatus}</p>}
+              </CardContent>
+            </Card>
+          )}
+
           {/* Candidate Names */}
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
@@ -385,9 +562,11 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
                     />
                     <Input
                       value={c.name}
-                      onChange={(e) =>
-                        setNames((prev) => prev.map((n) => (n.id === c.id ? { ...n, name: e.target.value } : n)))
-                      }
+                      onChange={(e) => {
+                        const next = names.map((n) => (n.id === c.id ? { ...n, name: e.target.value } : n));
+                        setNames(next);
+                        persistSetup(next, homeGroup);
+                      }}
                       className="text-sm"
                     />
                   </div>
@@ -395,9 +574,11 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
                     <select
                       aria-label={`Home tribal group for ${c.name}`}
                       value={homeGroup[c.id] ?? ""}
-                      onChange={(e) =>
-                        setHomeGroup((prev) => ({ ...prev, [c.id]: e.target.value }))
-                      }
+                      onChange={(e) => {
+                        const next = { ...homeGroup, [c.id]: e.target.value };
+                        setHomeGroup(next);
+                        persistSetup(names, next);
+                      }}
                       className="ml-5 w-[calc(100%-1.25rem)] h-8 rounded-md border border-zinc-200 bg-white px-2 text-sm text-zinc-800"
                     >
                       <option value="">Home group: not set</option>
@@ -411,6 +592,15 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
                   </div>
                 ))}
               </div>
+              {setupStatus && (
+                <p className={`mt-3 text-xs ${setupStatus === "error" ? "text-red-600" : "text-zinc-500"}`}>
+                  {setupStatus === "saving"
+                    ? "Saving candidates…"
+                    : setupStatus === "saved"
+                      ? "Candidate names and home groups are saved."
+                      : "Could not save candidates."}
+                </p>
+              )}
               {tribalGroups && (
                 <p className="mt-4 text-xs text-zinc-500">
                   {tribalActive ? (
@@ -1024,6 +1214,11 @@ export function WardSimulationPage({ electorate, llgData, candidateCount, tribal
             <Link href={`/electorate/${electorate.slug}`}>
               <Button variant="outline">Back to Electorate</Button>
             </Link>
+            <span className="self-center text-sm text-zinc-500">
+              {openedRun
+                ? `Saved session from ${new Date(openedRun.createdAt.replace(" ", "T") + "Z").toLocaleString()}`
+                : runStatus}
+            </span>
           </div>
         </div>
       )}
