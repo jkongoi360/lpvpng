@@ -19,6 +19,7 @@ const ERRORS: Record<string, string> = {
   google_state: "Google sign-in expired. Please try again.",
   google_unverified: "Your Google email isn't verified.",
   not_authorised: "This account isn't authorised. Contact the administrator.",
+  sso_failed: "Sign-in from SmartVoter didn't work. Sign in here, or try the link again.",
 };
 
 function LoginForm() {
